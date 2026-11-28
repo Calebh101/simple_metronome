@@ -1,0 +1,63 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+class SettingsObject<T, R> {
+  final SharedPreferences prefs;
+  final String key;
+
+  final R Function(T value)? encoder;
+  final T? Function(R? value)? decoder;
+
+  T? _value;
+
+  new(this.key, this.prefs, {this.encoder, this.decoder}) {
+    refresh();
+  }
+
+  T? get value {
+    return _value;
+  }
+
+  Future<bool> set(T value) {
+    _value = value;
+    final v = encode(value);
+
+    return switch (v) {
+      bool x => prefs.setBool(key, x),
+      int x => prefs.setInt(key, x),
+      double x => prefs.setDouble(key, x),
+      String x => prefs.setString(key, x),
+      List<String> x => prefs.setStringList(key, x),
+      _ => throw UnimplementedError("Invalid type: ${v.runtimeType} (from ${value.runtimeType})\nExpected bool, int, double, String, or List<String>."),
+    };
+  }
+
+  void refresh() {
+    _value = decode(prefs.get(key) as R?);
+  }
+
+  R encode(T value) {
+    return (encoder?.call(value) ?? value) as R;
+  }
+
+  T? decode(R? value) {
+    return (decoder?.call(value) ?? value) as T?;
+  }
+}
+
+class SettingsObjectDefault<T, R> extends SettingsObject<T, R> {
+  final T defaultValue;
+
+  new(super.key, super.prefs, this.defaultValue, {super.encoder, T Function(R? value)? super.decoder}) {
+    refresh();
+  }
+
+  @override
+  T get value {
+    return super.value ?? defaultValue;
+  }
+
+  @override
+  T decode(R? value) {
+    return super.decode(value) ?? defaultValue;
+  }
+}
