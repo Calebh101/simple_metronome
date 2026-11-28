@@ -5,29 +5,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:localpkg_flutter/localpkg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:simple_metronome/constants.dart';
 import 'package:simple_metronome/settings.dart';
 import 'package:simple_metronome/tempo.dart';
 
-final Map<String, String> soundOptions = {
-  "click": "Drumstick click",
-  "snare": "Snare drum",
-};
-
-const String beatSoundDefault = "click";
-const String measureSoundDefault = "snare";
+bool validateTempo(int? value) {
+  if (value == null) return false;
+  return value >= minTempo && value <= maxTempo;
+}
 
 late final SharedPreferences prefs;
 
-late AudioSource beatSound;
-late AudioSource measureSound;
-late AudioSource keepAlive;
+AudioSource? beatSound;
+AudioSource? measureSound;
+late final AudioSource silence;
 
 Future<void> loadAudio(String beatName, String measureName, {String extension = "wav"}) async {
   if (!soundOptions.keys.contains(beatName)) beatName = beatSoundDefault;
   if (!soundOptions.keys.contains(measureName)) measureName = measureSoundDefault;
 
+  final oldBeat = beatSound;
+  final oldMeasure = measureSound;
+
   beatSound = await SoLoud.instance.loadAsset('assets/sounds/$beatName.$extension');
   measureSound = await SoLoud.instance.loadAsset('assets/sounds/$measureName.$extension');
+
+  if (oldBeat != null) await SoLoud.instance.disposeSource(oldBeat);
+  if (oldMeasure != null) await SoLoud.instance.disposeSource(oldMeasure);
 }
 
 void main() async {
@@ -37,8 +41,8 @@ void main() async {
   await SoLoud.instance.init(bufferSize: 512);
   await loadAudio("click", "snare");
 
-  keepAlive = await SoLoud.instance.loadAsset('assets/sounds/silence.wav');
-  SoLoud.instance.play(keepAlive, looping: true, volume: 0.01);
+  silence = await SoLoud.instance.loadAsset('assets/sounds/silence.wav');
+  SoLoud.instance.play(silence, looping: true, volume: 0.01);
 
   runApp(const MyApp());
 }
@@ -66,19 +70,9 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  static const double padding = 12;
-  static const double circleSize = 36;
-  static const double iconSize = 36;
-
-  static const int minTempo = 10;
-  static const int maxTempo = 1000;
-  static const int tempoInterval = 10;
-  static const int largeTempoInterval = 100;
-
   final top = SettingsObjectDefault<int, int>("sigTop", prefs, 4);
   final bottom = SettingsObjectDefault<int, int>("sigBottom", prefs, 4);
   final tempo = SettingsObjectDefault<int, int>("tempo", prefs, 120);
-  final start = SettingsObjectDefault<int, int>("start", prefs, 1);
   final mute = SettingsObjectDefault<bool, bool>("mute", prefs, false);
 
   final beatSoundId = SettingsObjectDefault<String, String>("beatSound", prefs, beatSoundDefault);
@@ -90,9 +84,16 @@ class _HomePageState extends State<HomePage> {
     decoder: (value) => value?.mapToList((x) => .parse(x)),
   );
 
+  final accents = SettingsObjectDefault<List<int>, List>(
+    "accents", prefs, [1],
+    encoder: (value) => value.mapToList((x) => x.toString()),
+    decoder: (value) => value?.mapToList((x) => .parse(x)),
+  );
+
   final stopwatch = Stopwatch();
 
   Timer? timer;
+  bool busy = false;
 
   int nextBeatUs = 0;
   int beat = 0; // Ranges from 1 to the value of top (inclusive)
@@ -108,8 +109,8 @@ class _HomePageState extends State<HomePage> {
       }
     });
 
-    debugPrint("Beat: $beat/${top.value} (${start.value}) (${mute.value})");
-    nextBeatUs += (60 / tempo.value * 1000000).round();
+    debugPrint("Beat: $beat/${top.value}");
+    nextBeatUs += (60 / tempo.value * 4 / bottom.value * 1000000).round();
 
     final wait = nextBeatUs - stopwatch.elapsedMicroseconds;
     timer = .new(.new(microseconds: max(0, wait)), trigger);
@@ -117,7 +118,11 @@ class _HomePageState extends State<HomePage> {
 
   void sound() {
     final next = beat + 1 > top.value ? 1 : beat + 1;
-    SoLoud.instance.play(next == start.value ? measureSound : beatSound);
+    final sound = accents.value.contains(next) ? measureSound : beatSound;
+
+    if (sound != null) {
+      SoLoud.instance.play(sound);
+    }
   }
 
   @override
@@ -146,7 +151,19 @@ class _HomePageState extends State<HomePage> {
               Column(
                 mainAxisSize: .min,
                 children: [
-                  TimeSignatureElement(value: top.value, onChange: (x) {
+                  TimeSignatureElement(value: top.value, onChange: (x) async {
+                    if (accents.value.isNotEmpty) {
+                      final all = List<int>.from(accents.value);
+
+                      for (final accent in accents.value) {
+                        if (accent > x) {
+                          all.remove(accent);
+                        }
+                      }
+
+                      accents.set(all.isEmpty ? accents.defaultValue : all);
+                    }
+
                     setState(() {
                       top.set(x);
                     });
@@ -203,22 +220,22 @@ class _HomePageState extends State<HomePage> {
                     mainAxisSize: .min,
                     children: [
                       IconButton(onPressed: tempo.value >= maxTempo ? null : () async {
-                        tempo.set(tempo.value + tempoInterval);
-                        if (tempo.value > maxTempo) tempo.set(maxTempo);
-                        setState(() {});
+                        setState(() {
+                          tempo.set((tempo.value + tempoInterval).clamp(minTempo, maxTempo));
+                        });
                       }, icon: Icon(Icons.add), onLongPress: tempo.value >= maxTempo ? null : () async {
-                        tempo.set(tempo.value + largeTempoInterval);
-                        if (tempo.value > maxTempo) tempo.set(maxTempo);
-                        setState(() {});
+                        setState(() {
+                          tempo.set((tempo.value + largeTempoInterval).clamp(minTempo, maxTempo));
+                        });
                       }, iconSize: iconSize),
                       IconButton(onPressed: tempo.value <= minTempo ? null : () {
-                        tempo.set(tempo.value - tempoInterval);
-                        if (tempo.value < minTempo) tempo.set(minTempo);
-                        setState(() {});
+                        setState(() {
+                          tempo.set((tempo.value - tempoInterval).clamp(minTempo, maxTempo));
+                        });
                       }, onLongPress: tempo.value <= minTempo ? null : () {
-                        tempo.set(tempo.value - largeTempoInterval);
-                        if (tempo.value < minTempo) tempo.set(minTempo);
-                        setState(() {});
+                        setState(() {
+                          tempo.set((tempo.value - largeTempoInterval).clamp(minTempo, maxTempo));
+                        });
                       }, icon: Icon(Icons.remove), iconSize: iconSize),
                     ],
                   ),
@@ -234,11 +251,16 @@ class _HomePageState extends State<HomePage> {
                     width: circleSize,
                     height: circleSize,
                     filled: beat == b,
-                    special: b == start.value,
-                    onTap: () {
-                      setState(() {
-                        start.set(b);
-                      });
+                    special: accents.value.contains(b),
+                    onTap: () async {
+                      if (accents.value.contains(b)) {
+                        accents.value.remove(b);
+                      } else {
+                        accents.value.add(b);
+                      }
+
+                      await accents.sync();
+                      setState(() {});
                     },
                   );
                 }),
@@ -249,6 +271,9 @@ class _HomePageState extends State<HomePage> {
                   DropdownButton<String>(items: soundOptions.mapToList((id, name) {
                     return .new(child: Text(name), value: id);
                   }), value: beatSoundId.value, onChanged: (id) async {
+                    if (busy) return;
+                    busy = true;
+
                     id ??= beatSoundDefault;
                     beatSoundId.set(id);
                     final changeMute = mute.value == false;
@@ -266,6 +291,8 @@ class _HomePageState extends State<HomePage> {
                         mute.set(false);
                       }
                     });
+
+                    busy = false;
                   }),
                   IconButton(
                     onPressed: () {
@@ -280,8 +307,11 @@ class _HomePageState extends State<HomePage> {
                     ...soundOptions.mapToList((id, name) {
                       return .new(child: Text(name), value: id);
                     }),
-                    .new(child: Text("Sync with beat"), value: "0"),
+                    .new(child: Text("Same as beat"), value: "0"),
                   ], value: measureSoundId.value, onChanged: (id) async {
+                    if (busy) return;
+                    busy = true;
+
                     if (id == "0") { // sync
                       id = beatSoundId.value;
                     }
@@ -303,6 +333,8 @@ class _HomePageState extends State<HomePage> {
                         mute.set(false);
                       }
                     });
+
+                    busy = false;
                   }),
                 ],
               ),
@@ -346,11 +378,6 @@ class BeatCircle extends StatelessWidget {
 }
 
 class TimeSignatureElement extends StatelessWidget {
-  static const int min = 1;
-  static const int max = 64;
-
-  static const double fontSize = 36;
-
   final int value;
   final void Function(int value) onChange;
 
@@ -361,11 +388,11 @@ class TimeSignatureElement extends StatelessWidget {
     return Row(
       mainAxisSize: .min,
       children: [
-        IconButton(onPressed: value <= min ? null : () {
+        IconButton(onPressed: value <= minTimeSig ? null : () {
           onChange(value - 1);
         }, icon: Icon(Icons.remove), iconSize: fontSize),
         Text(value.toString()).fontSize(fontSize),
-        IconButton(onPressed: value >= max ? null : () {
+        IconButton(onPressed: value >= maxTimeSig ? null : () {
           onChange(value + 1);
         }, icon: Icon(Icons.add), iconSize: fontSize),
       ],
