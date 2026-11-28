@@ -1,4 +1,4 @@
-package com.example.simple_metronome
+package com.calebh101.simple_metronome
 
 import io.flutter.embedding.android.FlutterActivity
 

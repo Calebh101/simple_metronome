@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math';
+import 'dart:isolate';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:simple_metronome/constants.dart';
 import 'package:simple_metronome/settings.dart';
 import 'package:simple_metronome/tempo.dart';
+import 'package:simple_metronome/ticker.dart';
 
 bool validateTempo(int? value) {
   if (value == null) return false;
@@ -90,15 +91,38 @@ class _HomePageState extends State<HomePage> {
     decoder: (value) => value?.mapToList((x) => .parse(x)),
   );
 
-  final stopwatch = Stopwatch();
+  final fromTicker = ReceivePort();
 
-  Timer? timer;
+  Isolate? isolate;
+  SendPort? toTicker;
+
   bool busy = false;
-
-  int nextBeatUs = 0;
   int beat = 0; // Ranges from 1 to the value of top (inclusive)
 
-  void trigger() {
+  int get intervalUs => (60 / tempo.value * 4 / bottom.value * 1000000).round();
+
+  void addTempo(int amount) {
+    setState(() {
+      tempo.set((tempo.value + amount).clamp(minTempo, maxTempo));
+      setInterval();
+    });
+  }
+
+  Future<void> startTicker() async {
+    isolate = await .spawn(ticker, fromTicker.sendPort);
+
+    fromTicker.listen((data) {
+      if (data is SendPort) {
+        debugPrint("Received handshake");
+        toTicker = data;
+        setInterval();
+      } else {
+        onTick();
+      }
+    });
+  }
+
+  void onTick() {
     if (!mute.value) {
       sound();
     }
@@ -108,12 +132,6 @@ class _HomePageState extends State<HomePage> {
         beat = 1;
       }
     });
-
-    debugPrint("Beat: $beat/${top.value}");
-    nextBeatUs += (60 / tempo.value * 4 / bottom.value * 1000000).round();
-
-    final wait = nextBeatUs - stopwatch.elapsedMicroseconds;
-    timer = .new(.new(microseconds: max(0, wait)), trigger);
   }
 
   void sound() {
@@ -125,17 +143,24 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  bool setInterval() {
+    debugPrint("Sending interval of $intervalUs to ticker");
+    if (toTicker == null) return false;
+    toTicker?.send(intervalUs);
+    return true;
+  }
+
   @override
   void initState() {
-    stopwatch.start();
-    trigger();
     super.initState();
+    startTicker();
   }
 
   @override
   void dispose() {
-    timer?.cancel();
-    stopwatch.stop();
+    toTicker?.send("stop");
+    isolate?.kill();
+    fromTicker.close();
     super.dispose();
   }
 
@@ -169,9 +194,9 @@ class _HomePageState extends State<HomePage> {
                     });
                   }),
                   TimeSignatureElement(value: bottom.value, onChange: (x) {
-                    setState(() {
-                      bottom.set(x);
-                    });
+                    bottom.set(x);
+                    setInterval();
+                    setState(() {});
                   }),
                 ],
               ),
@@ -219,23 +244,15 @@ class _HomePageState extends State<HomePage> {
                   Column(
                     mainAxisSize: .min,
                     children: [
-                      IconButton(onPressed: tempo.value >= maxTempo ? null : () async {
-                        setState(() {
-                          tempo.set((tempo.value + tempoInterval).clamp(minTempo, maxTempo));
-                        });
+                      IconButton(onPressed: tempo.value >= maxTempo ? null : () {
+                        addTempo(tempoInterval);
                       }, icon: Icon(Icons.add), onLongPress: tempo.value >= maxTempo ? null : () async {
-                        setState(() {
-                          tempo.set((tempo.value + largeTempoInterval).clamp(minTempo, maxTempo));
-                        });
+                        addTempo(largeTempoInterval);
                       }, iconSize: iconSize),
                       IconButton(onPressed: tempo.value <= minTempo ? null : () {
-                        setState(() {
-                          tempo.set((tempo.value - tempoInterval).clamp(minTempo, maxTempo));
-                        });
+                        addTempo(-tempoInterval);
                       }, onLongPress: tempo.value <= minTempo ? null : () {
-                        setState(() {
-                          tempo.set((tempo.value - largeTempoInterval).clamp(minTempo, maxTempo));
-                        });
+                        addTempo(-largeTempoInterval);
                       }, icon: Icon(Icons.remove), iconSize: iconSize),
                     ],
                   ),

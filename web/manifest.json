@@ -1,11 +1,11 @@
 {
-    "name": "simple_metronome",
-    "short_name": "simple_metronome",
+    "name": "Simple Metronome",
+    "short_name": "Metronome",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#CDBDFA",
+    "theme_color": "#CDBDFA",
+    "description": "A simple metronome.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

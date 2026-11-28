@@ -8,7 +8,7 @@
 PRODUCT_NAME = simple_metronome
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.example.simpleMetronome
+PRODUCT_BUNDLE_IDENTIFIER = com.calebh101.simpleMetronome
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.example. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 com.calebh101. All rights reserved.
