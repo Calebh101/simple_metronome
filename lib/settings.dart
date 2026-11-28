@@ -31,6 +31,17 @@ class SettingsObject<T, R> {
     };
   }
 
+  Future<bool> delete() {
+    return prefs.remove(key);
+  }
+
+  Future<bool> sync() {
+    return switch (_value) {
+      T x => set(x),
+      _ => delete(),
+    };
+  }
+
   void refresh() {
     _value = decode(prefs.get(key) as R?);
   }
@@ -47,7 +58,7 @@ class SettingsObject<T, R> {
 class SettingsObjectDefault<T, R> extends SettingsObject<T, R> {
   final T defaultValue;
 
-  new(super.key, super.prefs, this.defaultValue, {super.encoder, T Function(R? value)? super.decoder}) {
+  new(super.key, super.prefs, this.defaultValue, {super.encoder, super.decoder}) {
     refresh();
   }
 

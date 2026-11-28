@@ -65,6 +65,10 @@ class _HomePageState extends State<HomePage> {
   static const double circleSize = 36;
   static const double iconSize = 36;
 
+  static const int minTempo = 10;
+  static const int maxTempo = 1000;
+  static const int tempoInterval = 10;
+
   final top = SettingsObjectDefault<int, int>("sigTop", prefs, 4);
   final bottom = SettingsObjectDefault<int, int>("sigBottom", prefs, 4);
   final tempo = SettingsObjectDefault<int, int>("tempo", prefs, 120);
@@ -72,6 +76,12 @@ class _HomePageState extends State<HomePage> {
 
   final beatSoundId = SettingsObjectDefault<String, String>("beatSound", prefs, beatSoundOptions.keys.first);
   final measureSoundId = SettingsObjectDefault<String, String>("measureSound", prefs, measureSoundOptions.keys.first);
+
+  final favorites = SettingsObjectDefault<List<int>, List<String>>(
+    "favoriteTempos", prefs, [],
+    encoder: (value) => value.mapToList((x) => x.toString()),
+    decoder: (value) => value?.mapToList((x) => .parse(x)),
+  );
 
   final stopwatch = Stopwatch();
 
@@ -140,7 +150,45 @@ class _HomePageState extends State<HomePage> {
                 }),
               ],
             ),
-            Text(tempo.value.toString()).fontSize(64),
+            Row(
+              mainAxisSize: .min,
+              children: [
+                Column(
+                  mainAxisSize: .min,
+                  children: [
+                    IconButton(onPressed: () {}, icon: Icon(Icons.more_vert)),
+                    IconButton(onPressed: () async {
+                      final f = favorites.value;
+
+                      if (f.contains(tempo.value)) {
+                        f.remove(tempo.value);
+                      } else {
+                        f.add(tempo.value);
+                      }
+
+                      await favorites.sync();
+                      setState(() {});
+                    }, icon: Icon(favorites.value.contains(tempo.value) ? Icons.star_rounded : Icons.star_border_rounded)),
+                  ],
+                ),
+                Text(tempo.value.toString()).fontSize(64),
+                Column(
+                  mainAxisSize: .min,
+                  children: [
+                    IconButton(onPressed: tempo.value >= maxTempo ? null : () async {
+                      tempo.set(tempo.value + tempoInterval);
+                      if (tempo.value > maxTempo) tempo.set(maxTempo);
+                      setState(() {});
+                    }, icon: Icon(Icons.add)),
+                    IconButton(onPressed: tempo.value <= minTempo ? null : () {
+                      tempo.set(tempo.value - tempoInterval);
+                      if (tempo.value < minTempo) tempo.set(minTempo);
+                      setState(() {});
+                    }, icon: Icon(Icons.remove)),
+                  ],
+                ),
+              ],
+            ),
             Wrap(
               spacing: padding,
               runSpacing: padding,
