@@ -6,26 +6,28 @@ import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:localpkg_flutter/localpkg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:simple_metronome/settings.dart';
+import 'package:simple_metronome/tempo.dart';
 
-final Map<String, String> beatSoundOptions = {
+final Map<String, String> soundOptions = {
   "click": "Drumstick click",
-};
-
-final Map<String, String> measureSoundOptions = {
   "snare": "Snare drum",
 };
+
+const String beatSoundDefault = "click";
+const String measureSoundDefault = "snare";
 
 late final SharedPreferences prefs;
 
 late AudioSource beatSound;
 late AudioSource measureSound;
+late AudioSource keepAlive;
 
 Future<void> loadAudio(String beatName, String measureName, {String extension = "wav"}) async {
-  if (!beatSoundOptions.keys.contains(beatName)) beatName = beatSoundOptions.keys.first;
-  if (!measureSoundOptions.keys.contains(measureName)) measureName = measureSoundOptions.keys.first;
+  if (!soundOptions.keys.contains(beatName)) beatName = beatSoundDefault;
+  if (!soundOptions.keys.contains(measureName)) measureName = measureSoundDefault;
 
-  beatSound = await SoLoud.instance.loadAsset('assets/sounds/beat/$beatName.$extension');
-  measureSound = await SoLoud.instance.loadAsset('assets/sounds/measure/$measureName.$extension');
+  beatSound = await SoLoud.instance.loadAsset('assets/sounds/$beatName.$extension');
+  measureSound = await SoLoud.instance.loadAsset('assets/sounds/$measureName.$extension');
 }
 
 void main() async {
@@ -34,6 +36,9 @@ void main() async {
 
   await SoLoud.instance.init(bufferSize: 512);
   await loadAudio("click", "snare");
+
+  keepAlive = await SoLoud.instance.loadAsset('assets/sounds/silence.wav');
+  SoLoud.instance.play(keepAlive, looping: true, volume: 0.01);
 
   runApp(const MyApp());
 }
@@ -68,16 +73,18 @@ class _HomePageState extends State<HomePage> {
   static const int minTempo = 10;
   static const int maxTempo = 1000;
   static const int tempoInterval = 10;
+  static const int largeTempoInterval = 100;
 
   final top = SettingsObjectDefault<int, int>("sigTop", prefs, 4);
   final bottom = SettingsObjectDefault<int, int>("sigBottom", prefs, 4);
   final tempo = SettingsObjectDefault<int, int>("tempo", prefs, 120);
+  final start = SettingsObjectDefault<int, int>("start", prefs, 1);
   final mute = SettingsObjectDefault<bool, bool>("mute", prefs, false);
 
-  final beatSoundId = SettingsObjectDefault<String, String>("beatSound", prefs, beatSoundOptions.keys.first);
-  final measureSoundId = SettingsObjectDefault<String, String>("measureSound", prefs, measureSoundOptions.keys.first);
+  final beatSoundId = SettingsObjectDefault<String, String>("beatSound", prefs, beatSoundDefault);
+  final measureSoundId = SettingsObjectDefault<String, String>("measureSound", prefs, measureSoundDefault);
 
-  final favorites = SettingsObjectDefault<List<int>, List<String>>(
+  final favorites = SettingsObjectDefault<List<int>, List>(
     "favoriteTempos", prefs, [],
     encoder: (value) => value.mapToList((x) => x.toString()),
     decoder: (value) => value?.mapToList((x) => .parse(x)),
@@ -101,7 +108,7 @@ class _HomePageState extends State<HomePage> {
       }
     });
 
-    debugPrint("Beat: $beat/${top.value}");
+    debugPrint("Beat: $beat/${top.value} (${start.value}) (${mute.value})");
     nextBeatUs += (60 / tempo.value * 1000000).round();
 
     final wait = nextBeatUs - stopwatch.elapsedMicroseconds;
@@ -110,7 +117,7 @@ class _HomePageState extends State<HomePage> {
 
   void sound() {
     final next = beat + 1 > top.value ? 1 : beat + 1;
-    SoLoud.instance.play(next == 1 ? measureSound : beatSound);
+    SoLoud.instance.play(next == start.value ? measureSound : beatSound);
   }
 
   @override
@@ -131,134 +138,176 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Center(
-        child: Column(
-          spacing: padding,
-          mainAxisSize: .min,
-          children: [
-            Column(
-              mainAxisSize: .min,
-              children: [
-                TimeSignatureElement(value: top.value, onChange: (x) {
-                  setState(() {
-                    top.set(x);
-                  });
-                }),
-                TimeSignatureElement(value: bottom.value, onChange: (x) {
-                  setState(() {
-                    bottom.set(x);
-                  });
-                }),
-              ],
-            ),
-            Row(
-              mainAxisSize: .min,
-              children: [
-                Column(
-                  mainAxisSize: .min,
-                  children: [
-                    IconButton(onPressed: () {}, icon: Icon(Icons.more_vert)),
-                    IconButton(onPressed: () async {
-                      final f = favorites.value;
+        child: SingleChildScrollView(
+          child: Column(
+            spacing: padding,
+            mainAxisSize: .min,
+            children: [
+              Column(
+                mainAxisSize: .min,
+                children: [
+                  TimeSignatureElement(value: top.value, onChange: (x) {
+                    setState(() {
+                      top.set(x);
+                    });
+                  }),
+                  TimeSignatureElement(value: bottom.value, onChange: (x) {
+                    setState(() {
+                      bottom.set(x);
+                    });
+                  }),
+                ],
+              ),
+              Row(
+                mainAxisSize: .min,
+                children: [
+                  Column(
+                    mainAxisSize: .min,
+                    children: [
+                      IconButton(
+                        onPressed: () async {
+                          final f = favorites.value;
 
-                      if (f.contains(tempo.value)) {
-                        f.remove(tempo.value);
-                      } else {
-                        f.add(tempo.value);
+                          if (f.contains(tempo.value)) {
+                            f.remove(tempo.value);
+                          } else {
+                            f.add(tempo.value);
+                          }
+
+                          await favorites.sync();
+                          setState(() {});
+                        },
+                        icon: Icon(favorites.value.contains(tempo.value) ? Icons.star_rounded : Icons.star_border_rounded),
+                        iconSize: iconSize,
+                      ),
+                      IconButton(
+                        onPressed: () async {
+                          await showDialog(context: context, builder: (context) {
+                            return AlertDialog(
+                              title: Text("Tempo"),
+                              content: TempoPage(value: tempo.value, favorites: favorites, onChange: (x) {
+                                setState(() {
+                                  tempo.set(x);
+                                });
+                              }),
+                            );
+                          });
+                        },
+                        icon: Icon(Icons.more_vert),
+                        iconSize: iconSize,
+                      ),
+                    ],
+                  ),
+                  Text(tempo.value.toString()).fontSize(64),
+                  Column(
+                    mainAxisSize: .min,
+                    children: [
+                      IconButton(onPressed: tempo.value >= maxTempo ? null : () async {
+                        tempo.set(tempo.value + tempoInterval);
+                        if (tempo.value > maxTempo) tempo.set(maxTempo);
+                        setState(() {});
+                      }, icon: Icon(Icons.add), onLongPress: tempo.value >= maxTempo ? null : () async {
+                        tempo.set(tempo.value + largeTempoInterval);
+                        if (tempo.value > maxTempo) tempo.set(maxTempo);
+                        setState(() {});
+                      }, iconSize: iconSize),
+                      IconButton(onPressed: tempo.value <= minTempo ? null : () {
+                        tempo.set(tempo.value - tempoInterval);
+                        if (tempo.value < minTempo) tempo.set(minTempo);
+                        setState(() {});
+                      }, onLongPress: tempo.value <= minTempo ? null : () {
+                        tempo.set(tempo.value - largeTempoInterval);
+                        if (tempo.value < minTempo) tempo.set(minTempo);
+                        setState(() {});
+                      }, icon: Icon(Icons.remove), iconSize: iconSize),
+                    ],
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: padding,
+                runSpacing: padding,
+                children: .generate(top.value, (i) {
+                  final b = i + 1; // 1-based beat
+
+                  return BeatCircle(
+                    width: circleSize,
+                    height: circleSize,
+                    filled: beat == b,
+                    special: b == start.value,
+                    onTap: () {
+                      setState(() {
+                        start.set(b);
+                      });
+                    },
+                  );
+                }),
+              ),
+              Row(
+                mainAxisSize: .min,
+                children: [
+                  DropdownButton<String>(items: soundOptions.mapToList((id, name) {
+                    return .new(child: Text(name), value: id);
+                  }), value: beatSoundId.value, onChanged: (id) async {
+                    id ??= beatSoundDefault;
+                    beatSoundId.set(id);
+                    final changeMute = mute.value == false;
+
+                    if (changeMute) {
+                      setState(() {
+                        mute.set(true);
+                      });
+                    }
+
+                    await loadAudio(id, measureSoundId.value);
+
+                    setState(() {
+                      if (changeMute) {
+                        mute.set(false);
                       }
-
-                      await favorites.sync();
-                      setState(() {});
-                    }, icon: Icon(favorites.value.contains(tempo.value) ? Icons.star_rounded : Icons.star_border_rounded)),
-                  ],
-                ),
-                Text(tempo.value.toString()).fontSize(64),
-                Column(
-                  mainAxisSize: .min,
-                  children: [
-                    IconButton(onPressed: tempo.value >= maxTempo ? null : () async {
-                      tempo.set(tempo.value + tempoInterval);
-                      if (tempo.value > maxTempo) tempo.set(maxTempo);
-                      setState(() {});
-                    }, icon: Icon(Icons.add)),
-                    IconButton(onPressed: tempo.value <= minTempo ? null : () {
-                      tempo.set(tempo.value - tempoInterval);
-                      if (tempo.value < minTempo) tempo.set(minTempo);
-                      setState(() {});
-                    }, icon: Icon(Icons.remove)),
-                  ],
-                ),
-              ],
-            ),
-            Wrap(
-              spacing: padding,
-              runSpacing: padding,
-              children: .generate(top.value, (i) {
-                final b = i + 1; // 1-based beat
-
-                return BeatCircle(
-                  width: circleSize,
-                  height: circleSize,
-                  filled: beat == b,
-                );
-              }),
-            ),
-            Row(
-              mainAxisSize: .min,
-              children: [
-                DropdownButton<String>(items: beatSoundOptions.mapToList((id, name) {
-                  return .new(child: Text(name), value: id);
-                }), value: beatSoundOptions.keys.first, onChanged: (id) async {
-                  id ??= beatSoundOptions.keys.first;
-                  beatSoundId.set(id);
-                  final changeMute = mute.value == false;
-
-                  if (changeMute) {
-                    setState(() {
-                      mute.set(true);
                     });
-                  }
-
-                  await loadAudio(id, measureSoundId.value);
-
-                  setState(() {
-                    if (changeMute) {
-                      mute.set(false);
+                  }),
+                  IconButton(
+                    onPressed: () {
+                      setState(() {
+                        mute.set(!mute.value);
+                      });
+                    },
+                    icon: Icon(mute.value ? Icons.volume_off : Icons.volume_up),
+                    iconSize: iconSize,
+                  ),
+                  DropdownButton<String>(items: [
+                    ...soundOptions.mapToList((id, name) {
+                      return .new(child: Text(name), value: id);
+                    }),
+                    .new(child: Text("Sync with beat"), value: "0"),
+                  ], value: measureSoundId.value, onChanged: (id) async {
+                    if (id == "0") { // sync
+                      id = beatSoundId.value;
                     }
-                  });
-                }),
-                IconButton(
-                  onPressed: () {
-                    setState(() {
-                      mute.set(!mute.value);
-                    });
-                  },
-                  icon: Icon(mute.value ? Icons.volume_off : Icons.volume_up),
-                  iconSize: iconSize,
-                ),
-                DropdownButton<String>(items: measureSoundOptions.mapToList((id, name) {
-                  return .new(child: Text(name), value: id);
-                }), value: measureSoundOptions.keys.first, onChanged: (id) async {
-                  id ??= measureSoundOptions.keys.first;
-                  measureSoundId.set(id);
-                  final changeMute = mute.value == false;
 
-                  if (changeMute) {
-                    setState(() {
-                      mute.set(true);
-                    });
-                  }
+                    id ??= measureSoundDefault;
+                    measureSoundId.set(id);
+                    final changeMute = mute.value == false;
 
-                  await loadAudio(beatSoundId.value, id);
-
-                  setState(() {
                     if (changeMute) {
-                      mute.set(false);
+                      setState(() {
+                        mute.set(true);
+                      });
                     }
-                  });
-                }),
-              ],
-            ),
-          ],
+
+                    await loadAudio(beatSoundId.value, id);
+
+                    setState(() {
+                      if (changeMute) {
+                        mute.set(false);
+                      }
+                    });
+                  }),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -268,21 +317,29 @@ class _HomePageState extends State<HomePage> {
 class BeatCircle extends StatelessWidget {
   final double? width;
   final double? height;
-  final bool filled;
 
-  const new({super.key, this.width, this.height, required this.filled});
+  final bool filled;
+  final bool special;
+
+  final void Function()? onTap;
+
+  const new({super.key, this.width, this.height, this.filled = false, this.special = false, this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final color = context.theme.colorScheme.primary;
+    final scheme = context.theme.colorScheme;
+    final color = special ? scheme.tertiary : scheme.primary;
 
-    return Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: filled ? color : null,
-        shape: .circle,
-        border: .all(color: color, width: 4),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: filled ? color : null,
+          shape: .circle,
+          border: .all(color: color, width: 4),
+        ),
       ),
     );
   }

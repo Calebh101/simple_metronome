@@ -26,7 +26,7 @@ class SettingsObject<T, R> {
       int x => prefs.setInt(key, x),
       double x => prefs.setDouble(key, x),
       String x => prefs.setString(key, x),
-      List<String> x => prefs.setStringList(key, x),
+      List x => prefs.setStringList(key, x.cast<String>()),
       _ => throw UnimplementedError("Invalid type: ${v.runtimeType} (from ${value.runtimeType})\nExpected bool, int, double, String, or List<String>."),
     };
   }
