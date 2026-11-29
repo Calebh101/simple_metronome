@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:localpkg_flutter/localpkg.dart';
@@ -91,10 +91,7 @@ class _HomePageState extends State<HomePage> {
     decoder: (value) => value?.mapToList((x) => .parse(x)),
   );
 
-  final fromTicker = ReceivePort();
-
-  Isolate? isolate;
-  SendPort? toTicker;
+  late final Ticker ticker;
 
   bool busy = false;
   int beat = 0; // Ranges from 1 to the value of top (inclusive)
@@ -105,20 +102,6 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       tempo.set((tempo.value + amount).clamp(minTempo, maxTempo));
       setInterval();
-    });
-  }
-
-  Future<void> startTicker() async {
-    isolate = await .spawn(ticker, fromTicker.sendPort);
-
-    fromTicker.listen((data) {
-      if (data is SendPort) {
-        debugPrint("Received handshake");
-        toTicker = data;
-        setInterval();
-      } else {
-        onTick();
-      }
     });
   }
 
@@ -143,24 +126,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  bool setInterval() {
+  void setInterval() {
     debugPrint("Sending interval of $intervalUs to ticker");
-    if (toTicker == null) return false;
-    toTicker?.send(intervalUs);
-    return true;
+    ticker.onIntervalChange(intervalUs);
   }
 
   @override
   void initState() {
+    ticker = kIsWeb ? StopwatchTicker() : IsolateTicker();
     super.initState();
-    startTicker();
+
+    ticker.start();
+    ticker.listen(onTick);
   }
 
   @override
   void dispose() {
-    toTicker?.send("stop");
-    isolate?.kill();
-    fromTicker.close();
+    ticker.stop();
     super.dispose();
   }
 
