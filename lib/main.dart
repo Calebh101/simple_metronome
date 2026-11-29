@@ -230,6 +230,7 @@ class _HomePageState extends State<HomePage> {
                               content: TempoPage(value: tempo.value, favorites: favorites, onChange: (x) {
                                 setState(() {
                                   tempo.set(x);
+                                  setInterval();
                                 });
                               }),
                             );
