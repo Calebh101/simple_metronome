@@ -16,31 +16,37 @@ bool validateTempo(int? value) {
 }
 
 late final SharedPreferences prefs;
+late final AudioSource silence;
 
 AudioSource? beatSound;
 AudioSource? measureSound;
-late final AudioSource silence;
 
-Future<void> loadAudio(String beatName, String measureName, {String extension = "wav"}) async {
-  if (!soundOptions.keys.contains(beatName)) beatName = beatSoundDefault;
-  if (!soundOptions.keys.contains(measureName)) measureName = measureSoundDefault;
+Future<void> loadAudio(String? beatName, String? measureName, {String extension = "wav"}) async {
+  debugPrint("Loading assets $beatName and $measureName...");
 
-  final oldBeat = beatSound;
-  final oldMeasure = measureSound;
+  if (beatName != null) {
+    if (!soundOptions.keys.contains(beatName)) beatName = beatSoundDefault;
+    final oldBeat = beatSound;
+    beatSound = await SoLoud.instance.loadAsset('assets/sounds/$beatName.$extension');
+    if (oldBeat != null) await SoLoud.instance.disposeSource(oldBeat);
+  } else {
+    beatSound = null;
+  }
 
-  beatSound = await SoLoud.instance.loadAsset('assets/sounds/$beatName.$extension');
-  measureSound = await SoLoud.instance.loadAsset('assets/sounds/$measureName.$extension');
-
-  if (oldBeat != null) await SoLoud.instance.disposeSource(oldBeat);
-  if (oldMeasure != null) await SoLoud.instance.disposeSource(oldMeasure);
+  if (measureName != null) {
+    if (!soundOptions.keys.contains(measureName)) measureName = measureSoundDefault;
+    final oldMeasure = measureSound;
+    measureSound = await SoLoud.instance.loadAsset('assets/sounds/$measureName.$extension');
+    if (oldMeasure != null) await SoLoud.instance.disposeSource(oldMeasure);
+  } else {
+    measureSound = null;
+  }
 }
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   prefs = await .getInstance();
-
   await SoLoud.instance.init(bufferSize: 512);
-  await loadAudio("click", "snare");
 
   silence = await SoLoud.instance.loadAsset('assets/sounds/silence.wav');
   SoLoud.instance.play(silence, looping: true, volume: 0.01);
@@ -76,8 +82,8 @@ class _HomePageState extends State<HomePage> {
   final tempo = SettingsObjectDefault<int, int>("tempo", prefs, 120);
   final mute = SettingsObjectDefault<bool, bool>("mute", prefs, false);
 
-  final beatSoundId = SettingsObjectDefault<String, String>("beatSound", prefs, beatSoundDefault);
-  final measureSoundId = SettingsObjectDefault<String, String>("measureSound", prefs, measureSoundDefault);
+  final beatSoundId = SettingsObject<String, String>("beatSound", prefs);
+  final measureSoundId = SettingsObject<String, String>("measureSound", prefs);
 
   final favorites = SettingsObjectDefault<List<int>, List>(
     "favoriteTempos", prefs, [],
@@ -126,18 +132,32 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void setInterval() {
-    debugPrint("Sending interval of $intervalUs to ticker");
-    ticker.onIntervalChange(intervalUs);
+  void setInterval([int? interval]) {
+    interval ??= intervalUs;
+    debugPrint("Sending interval of $interval from tempo of ${tempo.value} / ${bottom.value} to ticker");
+
+    if (!ticker.onIntervalChange(interval)) {
+      debugPrint("Couldn't set interval :(");
+    }
+  }
+
+  void start() async {
+    debugPrint("Starting ticker of type ${ticker.runtimeType}...");
+
+    await ticker.start();
+    ticker.listen(onTick);
+    await ticker.ready.future;
+
+    debugPrint("Ticker is ready!");
+    setInterval();
+    await loadAudio(beatSoundId.value, measureSoundId.value);
   }
 
   @override
   void initState() {
     ticker = kIsWeb ? StopwatchTicker() : IsolateTicker();
     super.initState();
-
-    ticker.start();
-    ticker.listen(onTick);
+    start();
   }
 
   @override
@@ -268,13 +288,15 @@ class _HomePageState extends State<HomePage> {
               Row(
                 mainAxisSize: .min,
                 children: [
-                  DropdownButton<String>(items: soundOptions.mapToList((id, name) {
-                    return .new(child: Text(name), value: id);
-                  }), value: beatSoundId.value, onChanged: (id) async {
+                  DropdownButton<String?>(items: [
+                    .new(child: Text("Silent"), value: null),
+                    ...soundOptions.mapToList((id, name) {
+                      return .new(child: Text(name), value: id);
+                    }),
+                  ], value: beatSoundId.value, onChanged: (id) async {
                     if (busy) return;
                     busy = true;
 
-                    id ??= beatSoundDefault;
                     beatSoundId.set(id);
                     final changeMute = mute.value == false;
 
@@ -303,20 +325,20 @@ class _HomePageState extends State<HomePage> {
                     icon: Icon(mute.value ? Icons.volume_off : Icons.volume_up),
                     iconSize: iconSize,
                   ),
-                  DropdownButton<String>(items: [
+                  DropdownButton<String?>(items: [
+                    .new(child: Text("Silent"), value: null),
                     ...soundOptions.mapToList((id, name) {
                       return .new(child: Text(name), value: id);
                     }),
-                    .new(child: Text("Same as beat"), value: "0"),
+                    .new(child: Text("Same as beat"), value: "1"),
                   ], value: measureSoundId.value, onChanged: (id) async {
                     if (busy) return;
                     busy = true;
 
-                    if (id == "0") { // sync
+                    if (id == "1") { // sync
                       id = beatSoundId.value;
                     }
 
-                    id ??= measureSoundDefault;
                     measureSoundId.set(id);
                     final changeMute = mute.value == false;
 

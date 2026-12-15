@@ -17,9 +17,9 @@ class SettingsObject<T, R> {
     return _value;
   }
 
-  Future<bool> set(T value) {
+  Future<bool> set(T? value) {
     _value = value;
-    final v = encode(value);
+    final v = value != null ? encode(value) : null;
 
     return switch (v) {
       bool x => prefs.setBool(key, x),
@@ -27,6 +27,7 @@ class SettingsObject<T, R> {
       double x => prefs.setDouble(key, x),
       String x => prefs.setString(key, x),
       List x => prefs.setStringList(key, x.cast<String>()),
+      null => prefs.remove(key),
       _ => throw UnimplementedError("Invalid type: ${v.runtimeType} (from ${value.runtimeType})\nExpected bool, int, double, String, or List<String>."),
     };
   }

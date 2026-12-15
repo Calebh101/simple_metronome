@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 sealed class Ticker {
   final StreamController<void> controller = .broadcast();
+  final Completer<void> ready = .new();
 
   @nonVirtual
   void beat() {
@@ -19,9 +20,9 @@ sealed class Ticker {
     });
   }
 
-  void start();
-  void stop();
-  void onIntervalChange(int us);
+  FutureOr<void> start();
+  FutureOr<void> stop();
+  bool onIntervalChange(int us);
 }
 
 final class StopwatchTicker extends Ticker {
@@ -32,7 +33,7 @@ final class StopwatchTicker extends Ticker {
   int interval = 500000; // us
 
   @override
-  void start() {
+  FutureOr<void> start() {
     stopwatch.start();
 
     void tick() {
@@ -41,16 +42,18 @@ final class StopwatchTicker extends Ticker {
       beat();
     }
 
+    ready.complete();
     tick();
   }
 
   @override
-  void onIntervalChange(int us) {
+  bool onIntervalChange(int us) {
     interval = us;
+    return true;
   }
 
   @override
-  void stop() {
+  FutureOr<void> stop() {
     stopwatch.stop();
     timer?.cancel();
   }
@@ -63,17 +66,20 @@ final class IsolateTicker extends Ticker {
   SendPort? toTicker;
 
   @override
-  void start() async {
+  FutureOr<void> start() async {
     isolate = await .spawn(tickerIsolate, fromTicker.sendPort);
 
     fromTicker.listen((data) {
       if (data is SendPort) {
         debugPrint("Received handshake");
         toTicker = data;
+        ready.complete();
       } else {
         beat();
       }
     });
+
+    debugPrint("Isolate ticker started!");
   }
 
   @override
@@ -84,8 +90,10 @@ final class IsolateTicker extends Ticker {
   }
 
   @override
-  void onIntervalChange(int us) {
+  bool onIntervalChange(int us) {
+    if (toTicker == null) return false;
     toTicker?.send(us);
+    return true;
   }
 }
 
@@ -107,6 +115,7 @@ void tickerIsolate(SendPort send) {
 
   receive.listen((data) {
     if (data is int) {
+      debugPrint("Received interval of $data");
       interval = data;
     } else if (data == "stop") {
       timer?.cancel();
